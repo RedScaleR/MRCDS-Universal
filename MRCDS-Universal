@@ -1,0 +1,405 @@
+local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/xHeptc/Kavo-UI-Library/main/source.lua"))()
+
+local player = game.Players.LocalPlayer
+local character = player.Character or player.CharacterAdded:Wait()
+local humanoid = character:WaitForChild("Humanoid")
+local HRP = character:WaitForChild("HumanoidRootPart")
+
+local Camera = workspace.CurrentCamera
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+
+local flying = false
+local flySpeed = 50
+
+local bodyVelocity = Instance.new("BodyVelocity")
+bodyVelocity.MaxForce = Vector3.new(1e9, 1e9, 1e9)
+
+local bodyGyro = Instance.new("BodyGyro")
+bodyGyro.MaxTorque = Vector3.new(1e9, 1e9, 1e9)
+
+local noclipping = false
+
+local defaultWalkSpeed = humanoid.WalkSpeed
+local defaultJumpPower = humanoid.JumpPower
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+
+local ui
+local fpsConn
+
+local function createUI()
+
+    if ui then return end
+
+    ui = Instance.new("ScreenGui")
+    ui.Name = "MRCDS_FPS_UI"
+    ui.ResetOnSpawn = false
+    ui.Parent = player:WaitForChild("PlayerGui")
+
+    -- FRAME
+    local Background = Instance.new("Frame")
+    Background.Name = "Background"
+    Background.Parent = ui
+    Background.BackgroundColor3 = Color3.fromRGB(26, 26, 26)
+    Background.BorderSizePixel = 0
+    Background.Position = UDim2.new(0.73, 0, 0.14, 0)
+    Background.Size = UDim2.new(0.17, 0, 0.075, 0)
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 10)
+    corner.Parent = Background
+
+    -- WATERMARK
+    local Watermark = Instance.new("TextLabel")
+    Watermark.Parent = Background
+    Watermark.BackgroundTransparency = 1
+    Watermark.Position = UDim2.new(0.03, 0, 0, 0)
+    Watermark.Size = UDim2.new(0.6, 0, 0.5, 0)
+    Watermark.Font = Enum.Font.SourceSans
+    Watermark.Text = "MRCDS-Universal"
+    Watermark.TextColor3 = Color3.fromRGB(255, 255, 255)
+    Watermark.TextScaled = true
+
+    -- FPS LABEL
+    local FpsPing = Instance.new("TextLabel")
+    FpsPing.Parent = Background
+    FpsPing.BackgroundTransparency = 1
+    FpsPing.Position = UDim2.new(0, 0, 0.45, 0)
+    FpsPing.Size = UDim2.new(1, 0, 0.5, 0)
+    FpsPing.Font = Enum.Font.SourceSans
+    FpsPing.Text = "FPS: 0 | Ping: 0ms"
+    FpsPing.TextColor3 = Color3.fromRGB(255, 255, 255)
+    FpsPing.TextScaled = true
+
+    -- FPS LOOP
+    local frameCount = 0
+    local last = tick()
+
+    fpsConn = RunService.RenderStepped:Connect(function()
+        frameCount += 1
+
+        local now = tick()
+        if now - last >= 1 then
+
+            local fps = frameCount
+            local ping = math.floor(player:GetNetworkPing() * 2000)
+
+            FpsPing.Text = "FPS: " .. fps .. " | Ping: " .. (ping > 0 and ping or 0) .. "ms"
+
+            frameCount = 0
+            last = now
+        end
+    end)
+end
+
+local function destroyUI()
+    if fpsConn then
+        fpsConn:Disconnect()
+        fpsConn = nil
+    end
+
+    if ui then
+        ui:Destroy()
+        ui = nil
+    end
+end
+
+local teleportTarget = ""
+
+local function getPlayerNames()
+    local names = {}
+    for _, p in ipairs(game.Players:GetPlayers()) do
+        if p ~= game.Players.LocalPlayer then
+            local formattedName = p.DisplayName .. "  |  @" .. p.Name
+            table.insert(names, formattedName)
+        end
+    end
+    return names
+end
+
+local input = {
+    W = false, A = false, S = false, D = false,
+    Space = false, Ctrl = false
+}
+
+UIS.InputBegan:Connect(function(key, gp)
+    if gp then return end
+    if key.KeyCode == Enum.KeyCode.W then input.W = true end
+    if key.KeyCode == Enum.KeyCode.A then input.A = true end
+    if key.KeyCode == Enum.KeyCode.S then input.S = true end
+    if key.KeyCode == Enum.KeyCode.D then input.D = true end
+    if key.KeyCode == Enum.KeyCode.Space then input.Space = true end
+    if key.KeyCode == Enum.KeyCode.LeftControl then input.Ctrl = true end
+end)
+
+UIS.InputEnded:Connect(function(key)
+    if key.KeyCode == Enum.KeyCode.W then input.W = false end
+    if key.KeyCode == Enum.KeyCode.A then input.A = false end
+    if key.KeyCode == Enum.KeyCode.S then input.S = false end
+    if key.KeyCode == Enum.KeyCode.D then input.D = false end
+    if key.KeyCode == Enum.KeyCode.Space then input.Space = false end
+    if key.KeyCode == Enum.KeyCode.LeftControl then input.Ctrl = false end
+end)
+
+local function startFly()
+    flying = true
+    bodyVelocity.Parent = HRP
+    bodyGyro.Parent = HRP
+    humanoid.PlatformStand = true
+    
+    for _, part in pairs(character:GetDescendants()) do
+        if part:IsA("BasePart") then
+            part.CanCollide = false
+        end
+    end
+end
+
+local function stopFly()
+    flying = false
+    bodyVelocity.Parent = nil
+    bodyGyro.Parent = nil
+    humanoid.PlatformStand = false
+    
+    if not noclipping then
+        for _, part in pairs(character:GetDescendants()) do
+            if part:IsA("BasePart") then
+                part.CanCollide = true
+            end
+        end
+    end
+end
+
+RunService.RenderStepped:Connect(function()
+    if not flying then return end
+
+    local camCF = Camera.CFrame
+    local direction = Vector3.zero
+
+    if input.W then direction += camCF.LookVector end
+    if input.S then direction -= camCF.LookVector end
+    if input.A then direction -= camCF.RightVector end
+    if input.D then direction += camCF.RightVector end
+    if input.Space then direction += Vector3.new(0,1,0) end
+    if input.Ctrl then direction -= Vector3.new(0,1,0) end
+
+    if direction.Magnitude > 0 then
+        direction = direction.Unit
+    end
+
+    bodyVelocity.Velocity = direction * flySpeed
+    bodyGyro.CFrame = camCF
+end)
+
+local Window = Library.CreateLib("MRCDS-Universal", "DarkTheme")
+
+local playerTab = Window:NewTab("Player")
+local serverTab = Window:NewTab("Server")
+local miscTab = Window:NewTab("Misc")
+local ScriptLoader = Window:NewTab("Script Loader")
+local settingsTab = Window:NewTab("Settings")
+local Credits = Window:NewTab("Credits")
+
+
+local playerMain = playerTab:NewSection("Movement")
+
+playerMain:NewSlider("FOV", "Change your field of view", 120, 0, function(s)
+    Camera.FieldOfView = s
+end)
+
+playerMain:NewSlider("Speed", "Changes your movement speed accordingly", 500, 0, function(s) -- 500 (MaxValue) | 0 (MinValue)
+    game.Players.LocalPlayer.Character.Humanoid.WalkSpeed = s
+end)
+
+playerMain:NewButton("Reset Speed", "Reset walkspeed to default", function()
+    humanoid.WalkSpeed = defaultWalkSpeed
+end)
+
+playerMain:NewSlider("Jump Power", "Changes your jump force accordingly", 500, 0, function(s) -- 500 (MaxValue) | 0 (MinValue)
+    game.Players.LocalPlayer.Character.Humanoid.JumpPower = s
+end)
+
+playerMain:NewToggle("Infinite Jump", "Jump infinitely in the air", function(state)
+    local jumpConnection
+    if state then
+        jumpConnection = UIS.InputBegan:Connect(function(key, gp)
+            if key.KeyCode == Enum.KeyCode.Space and not gp then
+                humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+            end
+        end)
+    else
+        if jumpConnection then jumpConnection:Disconnect() end
+    end
+end)
+
+playerMain:NewToggle("Fly", "Enables flight movement", function(state)
+    if state then
+        startFly()
+    else
+        stopFly()
+    end
+end)
+
+playerMain:NewToggle("Noclip", "Walk through walls", function(state)
+    noclipping = state
+    local char = game.Players.LocalPlayer.Character
+    if not char then return end
+    
+    local function setCollision(canCollide)
+        for _, part in pairs(char:GetDescendants()) do
+            if part:IsA("BasePart") then
+                part.CanCollide = canCollide
+            end
+        end
+    end
+    
+    if state then
+        setCollision(false)
+    else
+        setCollision(true)
+    end
+    
+    -- Keep noclip active even if flight is on
+    local connection
+    connection = RunService.RenderStepped:Connect(function()
+        if not noclipping then
+            connection:Disconnect()
+            return
+        end
+        for _, part in pairs(char:GetDescendants()) do
+            if part:IsA("BasePart") then
+                part.CanCollide = false
+            end
+        end
+    end)
+end)
+
+local Players = playerTab:NewSection("Players")
+
+local playerDropdown = Players:NewDropdown("Teleport to Player", "Select a player", getPlayerNames(), function(selectedOption)
+    -- Improved pattern to find the username after the @ symbol
+    local targetUsername = selectedOption:match("@(%w+)") or selectedOption:split("@")[2]
+    local target = game.Players:FindFirstChild(targetUsername)
+    
+    if target and target.Character then
+        local targetHRP = target.Character:FindFirstChild("HumanoidRootPart")
+        local myHRP = game.Players.LocalPlayer.Character and game.Players.LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        
+        if targetHRP and myHRP then
+            myHRP.CFrame = targetHRP.CFrame + Vector3.new(0, 3, 0)
+        end
+    end
+end)
+
+Players:NewButton("Refresh Player List", "Update dropdown names", function()
+    playerDropdown:Refresh(getPlayerNames())
+end)
+
+Players:NewToggle("Player ESP", "Highlights players", function(state)
+    if state then
+        for _, player in pairs(game.Players:GetPlayers()) do
+            if player.Character and player ~= game.Players.LocalPlayer then
+                if not player.Character:FindFirstChild("AC_Highlight") then
+                    local h = Instance.new("Highlight")
+                    h.Name = "AC_Highlight"
+                    h.FillTransparency = 0.6
+                    h.OutlineTransparency = 0
+                    h.FillColor = Color3.fromRGB(255, 80, 80)
+                    h.OutlineColor = Color3.fromRGB(255, 255, 255)
+                    h.Parent = player.Character
+                end
+            end
+        end
+    else
+        for _, player in pairs(game.Players:GetPlayers()) do
+            if player.Character then
+                local h = player.Character:FindFirstChild("AC_Highlight")
+                if h then
+                    h:Destroy()
+                end
+            end
+        end
+    end
+end)
+
+local serverMain = serverTab:NewSection("World")
+
+serverMain:NewButton("Rejoin Server", "Rejoin same server", function()
+    local ts = game:GetService("TeleportService")
+    local p = game:GetService("Players").LocalPlayer
+    ts:Teleport(game.PlaceId, p)
+end)
+
+serverMain:NewButton("Server Hop", "Teleport to a different server", function()
+    local TeleportService = game:GetService("TeleportService")
+    local HttpService = game:GetService("HttpService")
+
+    local Servers = "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100"
+    local Server, Next = nil, nil
+    local function ListServers(cursor)
+        local Raw = game:HttpGet(Servers .. ((cursor and "&cursor=" .. cursor) or ""))
+        return HttpService:JSONDecode(Raw)
+    end
+
+    repeat
+        local ServerList = ListServers(Next)
+        Server = ServerList.data[math.random(1, (#ServerList.data / 3))]
+        Next = ServerList.nextPageCursor
+    until Server
+
+    if Server.playing < Server.maxPlayers and Server.id ~= game.JobId then
+        TeleportService:TeleportToPlaceInstance(game.PlaceId, Server.id, game.Players.LocalPlayer)
+    end
+end)
+
+local miscMain = miscTab:NewSection("Extras")
+
+miscMain:NewToggle("FPS & Ping UI", "Shows FPS and ping overlay", function(state)
+    if state then
+        createUI()
+    else
+        destroyUI()
+    end
+end)
+
+miscMain:NewToggle("Anti-AFK", "Prevents being kicked for inactivity", function(state)
+    if state then
+        local bb = game:service'VirtualUser'
+        game:service'Players'.LocalPlayer.Idled:connect(function()
+            bb:CaptureController()
+            bb:ClickButton2(Vector2.new())
+        end)
+    end
+end)
+
+miscMain:NewButton("Clear Backpack", "Remove all items from backpack", function()
+    for _, item in pairs(game.Players.LocalPlayer.Backpack:GetChildren()) do
+        item:Destroy()
+    end
+end)
+
+local settingsMain = settingsTab:NewSection("Config")
+
+local themes = {
+    SchemeColor = Color3.fromRGB(0, 255, 255),
+    TextColor = Color3.fromRGB(255, 255, 255),
+    ElementColor = Color3.fromRGB(20, 20, 20)
+}
+
+for theme, color in pairs(themes) do
+    settingsMain:NewColorPicker(theme, "Change your " .. theme, color, function(color3)
+        Library:ChangeColor(theme, color3)
+        themes[theme] = color3
+    end)
+end
+
+
+settingsMain:NewKeybind("Toggle UI", "Toggle visibility", Enum.KeyCode.RightShift, function()
+    Library:ToggleUI()
+end)
+
+local creditsMain = Credits:NewSection("Credits")
+creditsMain:NewLabel("Script created by Mercedes")
